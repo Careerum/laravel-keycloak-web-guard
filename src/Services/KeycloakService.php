@@ -10,6 +10,7 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidOpenIdConfigurationException;
+use Careerum\KeycloakWebGuard\Exceptions\TokenEndpointUnavailableException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
@@ -239,6 +240,17 @@ class KeycloakService
             }
         } catch (GuzzleException $e) {
             $this->logException($e);
+            // #778: transport failure or 5xx is an identity-provider outage —
+            // throw a typed exception so the callback renders 503 instead of
+            // restarting the flow with an empty token (redirect loop). A 4xx
+            // (invalid/expired code) keeps returning [] so the existing single
+            // retry through RetryService can run.
+            $status = $e instanceof RequestException && method_exists($e, 'getResponse')
+                ? $e->getResponse()->getStatusCode()
+                : null;
+            if ($status === null || $status >= 500) {
+                throw new TokenEndpointUnavailableException($e, $status);
+            }
         }
 
         return $token;
