@@ -9,6 +9,7 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Careerum\KeycloakWebGuard\Auth\KeycloakAccessToken;
+use Careerum\KeycloakWebGuard\Exceptions\InvalidUserProfileException;
 use Careerum\KeycloakWebGuard\Exceptions\KeycloakCallbackException;
 use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException;
 use Careerum\KeycloakWebGuard\Models\KeycloakUser;
@@ -160,11 +161,10 @@ class KeycloakWebGuard implements StatefulGuard
         if (empty($userCredentials)) {
             KeycloakWeb::forgetToken();
 
-            if (Config::get('app.debug', false)) {
-                throw new KeycloakCallbackException('User cannot be authenticated.');
-            }
-
-            return false;
+            // #779: the outcome must not depend on APP_DEBUG — an empty or
+            // invalid profile is always a typed failure, never a silent
+            // "not authenticated" that restarts the login flow in a loop.
+            throw new InvalidUserProfileException();
         }
 
         return $this->attempt($userCredentials);
