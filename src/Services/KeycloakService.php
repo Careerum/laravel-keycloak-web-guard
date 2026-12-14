@@ -237,6 +237,12 @@ class KeycloakService
             if ($response->getStatusCode() === 200) {
                 $token = $response->getBody()->getContents();
                 $token = json_decode($token, true);
+            } elseif ($response->getStatusCode() >= 500) {
+                // #778: with http_errors=false Guzzle returns the response
+                // instead of throwing, so a normally returned 5xx must be
+                // classified here too — otherwise an outage still reaches the
+                // callback as an empty token and loops back to login.
+                throw new TokenEndpointUnavailableException(null, $response->getStatusCode());
             }
         } catch (GuzzleException $e) {
             $this->logException($e);
@@ -245,9 +251,10 @@ class KeycloakService
             // restarting the flow with an empty token (redirect loop). A 4xx
             // (invalid/expired code) keeps returning [] so the existing single
             // retry through RetryService can run.
-            $status = $e instanceof RequestException && method_exists($e, 'getResponse')
-                ? $e->getResponse()->getStatusCode()
+            $response = $e instanceof RequestException && method_exists($e, 'getResponse')
+                ? $e->getResponse()
                 : null;
+            $status = $response !== null ? $response->getStatusCode() : null;
             if ($status === null || $status >= 500) {
                 throw new TokenEndpointUnavailableException($e, $status);
             }

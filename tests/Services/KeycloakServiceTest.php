@@ -17,6 +17,13 @@ use Psr\Http\Message\RequestInterface;
 
 class KeycloakServiceTest extends TestCase
 {
+    private ?\GuzzleHttp\ClientInterface $httpClientOverride = null;
+
+    protected function httpClient(): \GuzzleHttp\ClientInterface
+    {
+        return $this->httpClientOverride ?? parent::httpClient();
+    }
+
     private function service(): KeycloakService
     {
         return $this->app->make(KeycloakService::class);
@@ -292,7 +299,37 @@ class KeycloakServiceTest extends TestCase
                 fn () => new Response(503, [], '{"error":"service_unavailable"}'),
                 503,
             ],
+            // Guzzle 7 can raise a RequestException without a response
+            // (e.g. a certificate verification failure before the headers);
+            // the outage classification must survive the null response.
+            'responseless request exception' => [
+                fn (RequestInterface $request) => RequestException::create($request, null),
+                null,
+            ],
         ];
+    }
+
+    public function testANormallyReturnedServerErrorIsAlsoAnOutage(): void
+    {
+        // With keycloak-web.guzzle_options.http_errors=false Guzzle returns
+        // the 503 instead of throwing; that path must not degrade to an
+        // empty token (which would loop the callback back to login).
+        $this->queueOpenIdConfiguration();
+        $this->mockHandler->append(new Response(503, [], '{"error":"service_unavailable"}'));
+
+        $this->httpClientOverride = new \GuzzleHttp\Client([
+            'handler' => \GuzzleHttp\HandlerStack::create($this->mockHandler),
+            'http_errors' => false,
+        ]);
+
+        try {
+            $this->service()->getAccessToken('auth-code');
+            $this->fail('Expected the returned 5xx to throw.');
+        } catch (\Careerum\KeycloakWebGuard\Exceptions\TokenEndpointUnavailableException $e) {
+            $this->assertSame(503, $e->getUpstreamStatus());
+            $this->assertSame('token_exchange', $e->operation());
+            $this->assertTrue($e->retryable());
+        }
     }
 
     public function testDiscoveryFailureThrowsWithoutLeakingTheTransportError(): void
