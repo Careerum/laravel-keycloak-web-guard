@@ -24,6 +24,16 @@ abstract class TestCase extends TestbenchTestCase
 
     protected MockHandler $mockHandler;
 
+    /**
+     * Contextual client resolution for KeycloakService, mirroring the
+     * service provider binding. Tests that need a differently configured
+     * Guzzle client (e.g. http_errors=false) override this hook.
+     */
+    protected function httpClient(): \GuzzleHttp\ClientInterface
+    {
+        return new Client(['handler' => HandlerStack::create($this->mockHandler)]);
+    }
+
     protected function getPackageProviders($app): array
     {
         return [\Careerum\KeycloakWebGuard\KeycloakWebGuardServiceProvider::class];
@@ -45,13 +55,12 @@ abstract class TestCase extends TestbenchTestCase
         Carbon::setTestNow(Carbon::now());
 
         $this->mockHandler = new MockHandler();
-        $client = new Client(['handler' => HandlerStack::create($this->mockHandler)]);
 
         // The service provider binds the HTTP client contextually, so a plain
         // container instance is not enough — rebind the same way.
         $this->app->when(\Careerum\KeycloakWebGuard\Services\KeycloakService::class)
             ->needs(\GuzzleHttp\ClientInterface::class)
-            ->give(fn () => $client);
+            ->give(fn () => $this->httpClient());
     }
 
     protected function tearDown(): void

@@ -17,6 +17,13 @@ use Psr\Http\Message\RequestInterface;
 
 class KeycloakServiceTest extends TestCase
 {
+    private ?\GuzzleHttp\ClientInterface $httpClientOverride = null;
+
+    protected function httpClient(): \GuzzleHttp\ClientInterface
+    {
+        return $this->httpClientOverride ?? parent::httpClient();
+    }
+
     private function service(): KeycloakService
     {
         return $this->app->make(KeycloakService::class);
@@ -197,8 +204,8 @@ class KeycloakServiceTest extends TestCase
         $this->assertTrue($service->validateState('challenge'));
     }
 
-    #[DataProvider('httpFailureProvider')]
-    public function testHttpFailuresAreLoggedWithoutSecrets(\Closure $failure): void
+    #[DataProvider('clientErrorProvider')]
+    public function testClientErrorsAreLoggedWithoutSecretsAndKeepAnEmptyToken(\Closure $failure): void
     {
         $this->queueOpenIdConfiguration([
             'token_endpoint' => self::BASE_URL . '/realms/' . self::REALM
@@ -228,6 +235,8 @@ class KeycloakServiceTest extends TestCase
             $this->assertSame('POST', $context['request_method']);
         });
 
+        // #778: a 4xx (invalid/expired code) is not an outage — keep the old
+        // empty-token behaviour so the single automatic retry can run.
         $token = $this->service()->getAccessToken('auth-code');
 
         $this->assertSame([], $token);
@@ -238,7 +247,7 @@ class KeycloakServiceTest extends TestCase
      * (which carries the client secret and the code), so the test covers the
      * exception shapes of whichever Guzzle major is installed.
      */
-    public static function httpFailureProvider(): array
+    public static function clientErrorProvider(): array
     {
         return [
             // http_errors turns this into a ClientException whose message
@@ -248,11 +257,79 @@ class KeycloakServiceTest extends TestCase
                 [],
                 '{"error":"invalid_grant","error_description":"Code not valid","access_token":"leaked-access-token"}',
             )],
-            'transport failure' => [fn (RequestInterface $request) => throw new ConnectException(
-                'cURL error 6: Could not resolve host for ' . (string) $request->getBody(),
-                $request,
-            )],
         ];
+    }
+
+    #[DataProvider('tokenOutageProvider')]
+    public function testTokenEndpointOutageThrowsATypedExceptionWithoutLeakingTheTransportError(
+        \Closure $failure,
+        ?int $expectedStatus,
+    ): void {
+        $this->queueOpenIdConfiguration();
+        $this->mockHandler->append($failure);
+
+        Log::shouldReceive('error')->once();
+
+        try {
+            $this->service()->getAccessToken('auth-code');
+            $this->fail('Expected the token endpoint outage to throw.');
+        } catch (\Careerum\KeycloakWebGuard\Exceptions\TokenEndpointUnavailableException $e) {
+            $this->assertSame('Token endpoint is unavailable.', $e->getMessage());
+            $this->assertSame('token_exchange', $e->operation());
+            $this->assertTrue($e->retryable());
+            $this->assertSame($expectedStatus, $e->getUpstreamStatus());
+            // The transport cause stays reachable through the exception chain.
+            $this->assertInstanceOf(\GuzzleHttp\Exception\GuzzleException::class, $e->getPrevious());
+            // The message itself never carries the transport error text.
+            $this->assertStringNotContainsString('cURL error', $e->getMessage());
+        }
+    }
+
+    public static function tokenOutageProvider(): array
+    {
+        return [
+            'transport failure' => [
+                fn (RequestInterface $request) => throw new ConnectException(
+                    'cURL error 6: Could not resolve host for ' . (string) $request->getBody(),
+                    $request,
+                ),
+                null,
+            ],
+            'server error' => [
+                fn () => new Response(503, [], '{"error":"service_unavailable"}'),
+                503,
+            ],
+            // Guzzle 7 can raise a RequestException without a response
+            // (e.g. a certificate verification failure before the headers);
+            // the outage classification must survive the null response.
+            'responseless request exception' => [
+                fn (RequestInterface $request) => RequestException::create($request, null),
+                null,
+            ],
+        ];
+    }
+
+    public function testANormallyReturnedServerErrorIsAlsoAnOutage(): void
+    {
+        // With keycloak-web.guzzle_options.http_errors=false Guzzle returns
+        // the 503 instead of throwing; that path must not degrade to an
+        // empty token (which would loop the callback back to login).
+        $this->queueOpenIdConfiguration();
+        $this->mockHandler->append(new Response(503, [], '{"error":"service_unavailable"}'));
+
+        $this->httpClientOverride = new \GuzzleHttp\Client([
+            'handler' => \GuzzleHttp\HandlerStack::create($this->mockHandler),
+            'http_errors' => false,
+        ]);
+
+        try {
+            $this->service()->getAccessToken('auth-code');
+            $this->fail('Expected the returned 5xx to throw.');
+        } catch (\Careerum\KeycloakWebGuard\Exceptions\TokenEndpointUnavailableException $e) {
+            $this->assertSame(503, $e->getUpstreamStatus());
+            $this->assertSame('token_exchange', $e->operation());
+            $this->assertTrue($e->retryable());
+        }
     }
 
     public function testDiscoveryFailureThrowsWithoutLeakingTheTransportError(): void

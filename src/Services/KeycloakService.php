@@ -10,6 +10,7 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidOpenIdConfigurationException;
+use Careerum\KeycloakWebGuard\Exceptions\TokenEndpointUnavailableException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
@@ -236,9 +237,27 @@ class KeycloakService
             if ($response->getStatusCode() === 200) {
                 $token = $response->getBody()->getContents();
                 $token = json_decode($token, true);
+            } elseif ($response->getStatusCode() >= 500) {
+                // #778: with http_errors=false Guzzle returns the response
+                // instead of throwing, so a normally returned 5xx must be
+                // classified here too — otherwise an outage still reaches the
+                // callback as an empty token and loops back to login.
+                throw new TokenEndpointUnavailableException(null, $response->getStatusCode());
             }
         } catch (GuzzleException $e) {
             $this->logException($e);
+            // #778: transport failure or 5xx is an identity-provider outage —
+            // throw a typed exception so the callback renders 503 instead of
+            // restarting the flow with an empty token (redirect loop). A 4xx
+            // (invalid/expired code) keeps returning [] so the existing single
+            // retry through RetryService can run.
+            $response = $e instanceof RequestException && method_exists($e, 'getResponse')
+                ? $e->getResponse()
+                : null;
+            $status = $response !== null ? $response->getStatusCode() : null;
+            if ($status === null || $status >= 500) {
+                throw new TokenEndpointUnavailableException($e, $status);
+            }
         }
 
         return $token;
