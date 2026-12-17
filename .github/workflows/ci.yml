@@ -16,11 +16,14 @@ permissions:
 
 jobs:
   tests:
-    name: PHPUnit (Guzzle ${{ matrix.guzzle }})
+    name: PHPUnit (PHP 8.5, Guzzle ${{ matrix.guzzle }})
     # GitHub-hosted: the org's self-hosted runner group does not serve public
-    # repositories. ubuntu-24.04 ships PHP 8.3 and Composer; only actions/*
-    # are used, no community setup actions.
+    # repositories. Run inside the official PHP 8.5 container (parity with prod
+    # Careerum/lms on PHP 8.5) using actions/* only, no community setup actions.
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: php:8.5-cli
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +32,20 @@ jobs:
         guzzle: ['7.*', '8.*']
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install Composer and archive tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git unzip
+          rm -rf /var/lib/apt/lists/*
+          expected="$(curl -fsSL https://composer.github.io/installer.sig)"
+          curl -fsSL https://getcomposer.org/installer -o /tmp/composer-setup.php
+          actual="$(php -r "echo hash_file('sha384', '/tmp/composer-setup.php');")"
+          test "$expected" = "$actual"
+          php /tmp/composer-setup.php --2 --install-dir=/usr/local/bin --filename=composer
+          rm -f /tmp/composer-setup.php
 
       - name: Show toolchain
         run: |
