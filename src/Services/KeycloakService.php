@@ -29,6 +29,7 @@ class KeycloakService
      */
     const KEYCLOAK_SESSION_STATE = '_keycloak_state';
 
+    // Bounds for sign-ins pending at once in one session (e.g. several tabs).
     const MAX_PENDING_STATES = 20;
     const STATE_TTL = 1800;
 
@@ -149,6 +150,7 @@ class KeycloakService
             $this->redirectLogout = Config::get('keycloak-web.redirect_logout');
         }
 
+        // The facade reuses this instance; concurrent sign-ins must not share a state.
         $this->state = $this->generateRandomState();
         $this->httpClient = $client;
     }

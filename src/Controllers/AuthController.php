@@ -18,6 +18,7 @@ class AuthController extends Controller
     {
         $this->retryService = $retryService;
 
+        // A cached redirect would replay a single-use OAuth state; cache.headers skips redirects.
         $this->middleware(function ($request, $next) {
             $response = $next($request);
             $response->headers->set('Cache-Control', 'no-store');
