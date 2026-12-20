@@ -29,7 +29,6 @@ class KeycloakService
      */
     const KEYCLOAK_SESSION_STATE = '_keycloak_state';
 
-    // Bounds for sign-ins pending at once in one session (e.g. several tabs).
     const MAX_PENDING_STATES = 20;
     const STATE_TTL = 1800;
 
@@ -150,7 +149,6 @@ class KeycloakService
             $this->redirectLogout = Config::get('keycloak-web.redirect_logout');
         }
 
-        // The facade reuses this instance; concurrent sign-ins must not share a state.
         $this->state = $this->generateRandomState();
         $this->httpClient = $client;
     }
@@ -165,6 +163,7 @@ class KeycloakService
     public function getLoginUrl()
     {
         $url = $this->getOpenIdValue('authorization_endpoint');
+        // The facade reuses this instance; concurrent sign-ins must not share a state.
         $this->state = $this->generateRandomState();
         $params = [
             'scope' => 'openid',
@@ -456,9 +455,7 @@ class KeycloakService
     public function saveState()
     {
         $pending = $this->pendingStates();
-        unset($pending[$this->state]);
         $pending[$this->state] = now()->getTimestamp();
-
         session()->put(self::KEYCLOAK_SESSION_STATE, array_slice($pending, -self::MAX_PENDING_STATES, null, true));
         session()->save();
     }
@@ -484,14 +481,9 @@ class KeycloakService
             return [$stored => $now];
         }
 
-        if (! is_array($stored)) {
-            return [];
-        }
-
-        return array_filter(
-            $stored,
-            fn ($issuedAt) => is_int($issuedAt) && $now - $issuedAt < self::STATE_TTL
-        );
+        return is_array($stored)
+            ? array_filter($stored, fn ($at) => is_int($at) && $now - $at < self::STATE_TTL)
+            : [];
     }
 
     /**

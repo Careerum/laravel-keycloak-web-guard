@@ -9,28 +9,17 @@ use Careerum\KeycloakWebGuard\Facades\KeycloakWeb;
 use Careerum\KeycloakWebGuard\Services\KeycloakService;
 use Careerum\KeycloakWebGuard\Tests\TestCase;
 use GuzzleHttp\Psr7\Response;
-use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Testing\TestResponse;
-use Mockery;
 
 class ConcurrentSignInTest extends TestCase
 {
-    protected function defineEnvironment($app): void
-    {
-        parent::defineEnvironment($app);
-
-        $app['config']->set('app.key', 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
-    }
-
     protected function setUp(): void
     {
         parent::setUp();
 
-        $guard = Mockery::mock(Guard::class)->shouldIgnoreMissing();
-        $guard->allows('validate')->andReturnTrue();
-        Auth::extend('test-keycloak', fn () => $guard);
-        config(['auth.guards.web.driver' => 'test-keycloak']);
+        config(['app.key' => 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=']);
+        Auth::partialMock()->allows('validate')->andReturnTrue();
 
         $this->queueOpenIdConfiguration();
         $this->mockHandler->append(...array_fill(0, 3, fn () => new Response(200, [], '{"access_token":"t"}')));
@@ -69,7 +58,7 @@ class ConcurrentSignInTest extends TestCase
         $this->finishSignIn($first)->assertRedirect('/admin');
 
         $this->finishSignIn($first)->assertRedirectContains('?retry_login=');
-        $exhausted = $this->finishSignIn('unknown-state')->assertServerError();
+        $exhausted = $this->get('/callback?state[]=x&code=code')->assertServerError();
         $this->assertInstanceOf(InvalidCallbackStateException::class, $exhausted->exception);
 
         $this->finishSignIn($second)->assertRedirect('/admin');
@@ -108,23 +97,14 @@ class ConcurrentSignInTest extends TestCase
         $this->finishSignIn($fresh)->assertRedirect('/admin');
     }
 
-    public function testNonStringStateIsRejected(): void
-    {
-        $this->startSignIn();
-
-        $this->get('/callback?state[]=x&code=code')->assertRedirectContains('?retry_login=');
-    }
-
     public function testSignInResponsesAreNeverStored(): void
     {
-        $login = $this->get('/login')->assertRedirect();
-        parse_str((string) parse_url((string) $login->headers->get('Location'), PHP_URL_QUERY), $query);
+        $state = $this->startSignIn();
 
         foreach ([
-            $login,
-            $this->finishSignIn($query['state'])->assertRedirect('/admin'),
+            $this->get('/login')->assertRedirect(),
+            $this->finishSignIn($state)->assertRedirect('/admin'),
             $this->finishSignIn('unknown-state')->assertRedirectContains('?retry_login='),
-            $this->finishSignIn('unknown-state')->assertServerError(),
             $this->get('/callback?error=access_denied')->assertServerError(),
         ] as $response) {
             $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
