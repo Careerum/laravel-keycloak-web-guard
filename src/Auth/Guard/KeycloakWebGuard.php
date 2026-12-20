@@ -138,6 +138,8 @@ class KeycloakWebGuard implements StatefulGuard
     {
         $this->request->session()->remove($this->getSessionName());
         KeycloakWeb::forgetToken();
+        // Sign-ins started before logout must not log the user back in.
+        KeycloakWeb::forgetState();
 
         $this->user = null;
     }
