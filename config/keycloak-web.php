@@ -53,13 +53,6 @@ return [
     'openid_retry_budget' => env('KEYCLOAK_OPENID_RETRY_BUDGET', 6),
 
     /**
-     * Seconds a started sign-in stays valid for its callback. Each sign-in
-     * (e.g. one per tab) keeps its own state until used or expired; keep this
-     * at least as long as the realm's "Login timeout" (30 minutes by default).
-     */
-    'state_ttl' => (int) env('KEYCLOAK_STATE_TTL', 1800),
-
-    /**
      * Page to redirect after callback if there's no "intent"
      *
      * @see Careerum\KeycloakWebGuard\Controllers\AuthController::callback()

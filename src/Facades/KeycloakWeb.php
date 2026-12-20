@@ -10,10 +10,6 @@ use Illuminate\Support\Facades\Facade;
  * @method static getAccessToken(string $code)
  * @method static getUserProfile(array $credentials)
  * @method static forgetToken()
- * @method static saveState()
- * @method static bool validateState(mixed $state)
- * @method static bool consumeState(mixed $state)
- * @method static forgetState()
  */
 class KeycloakWeb extends Facade
 {

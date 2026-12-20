@@ -11,7 +11,6 @@ use GuzzleHttp\Exception\RequestException;
 use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidOpenIdConfigurationException;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -26,16 +25,12 @@ class KeycloakService
     const KEYCLOAK_SESSION = '_keycloak_token';
 
     /**
-     * The Session key for pending states: a map of state => issue timestamp.
-     * Sessions written by 3.5.x and older hold a single state string here.
+     * The Session key for state
      */
     const KEYCLOAK_SESSION_STATE = '_keycloak_state';
 
-    /**
-     * Upper bound of sign-ins pending at once in one session (e.g. several
-     * tabs). The oldest pending state is dropped when the limit is reached.
-     */
     const MAX_PENDING_STATES = 20;
+    const STATE_TTL = 1800;
 
     /**
      * Keycloak URL
@@ -110,13 +105,6 @@ class KeycloakService
     protected $state;
 
     /**
-     * Seconds a pending state stays valid for its callback
-     *
-     * @var int
-     */
-    protected $stateTtl;
-
-    /**
      * The HTTP Client
      *
      * @var ClientInterface
@@ -175,10 +163,6 @@ class KeycloakService
     public function getLoginUrl()
     {
         $url = $this->getOpenIdValue('authorization_endpoint');
-
-        // Every authorization request gets its own state, even when this
-        // instance is reused (the facade caches it): concurrent sign-ins must
-        // never share one.
         $this->state = $this->generateRandomState();
         $params = [
             'scope' => 'openid',
@@ -435,57 +419,50 @@ class KeycloakService
     }
 
     /**
-     * Check whether the state belongs to a pending sign-in, without using it up
+     * Validate State from Session
      *
-     * @param  mixed $state
-     * @return bool
+     * @return void
      */
     public function validateState($state)
     {
-        return is_string($state) && $state !== ''
-            && array_key_exists($state, $this->pendingStates());
+        return is_string($state) && $state !== '' && isset($this->pendingStates()[$state]);
     }
 
-    /**
-     * Accept the state of a pending sign-in and remove it, so it cannot be
-     * replayed. Other pending sign-ins (other tabs) stay valid.
-     *
-     * Check and removal are one read-modify-write of the session, so callbacks
-     * are only race-free under the session blocking the README requires.
-     *
-     * @param  mixed $state
-     * @return bool
-     */
     public function consumeState($state)
     {
         $pending = $this->pendingStates();
-        if (! is_string($state) || $state === '' || ! array_key_exists($state, $pending)) {
+        if (! is_string($state) || $state === '' || ! isset($pending[$state])) {
             return false;
         }
 
         unset($pending[$state]);
-        $this->storePendingStates($pending);
+        if ($pending) {
+            session()->put(self::KEYCLOAK_SESSION_STATE, $pending);
+            session()->save();
+        } else {
+            $this->forgetState();
+        }
 
         return true;
     }
 
     /**
-     * Add the current state to the pending sign-ins in session
+     * Save State to Session
      *
      * @return void
      */
     public function saveState()
     {
         $pending = $this->pendingStates();
-        // Re-adding moves the state to the end, so eviction stays oldest-first.
         unset($pending[$this->state]);
-        $pending[$this->state] = Carbon::now()->getTimestamp();
+        $pending[$this->state] = now()->getTimestamp();
 
-        $this->storePendingStates(array_slice($pending, -self::MAX_PENDING_STATES, null, true));
+        session()->put(self::KEYCLOAK_SESSION_STATE, array_slice($pending, -self::MAX_PENDING_STATES, null, true));
+        session()->save();
     }
 
     /**
-     * Remove all pending states from Session
+     * Remove State from Session
      *
      * @return void
      */
@@ -495,18 +472,12 @@ class KeycloakService
         session()->save();
     }
 
-    /**
-     * Pending states from session that have not expired, oldest first
-     *
-     * @return array<string, int> state => issue timestamp
-     */
-    protected function pendingStates()
+    private function pendingStates(): array
     {
         $stored = session()->get(self::KEYCLOAK_SESSION_STATE);
-        $now = Carbon::now()->getTimestamp();
+        $now = now()->getTimestamp();
 
-        // Session written by 3.5.x or older (e.g. during a rolling deploy):
-        // its single state has no issue time, so it gets a full TTL from now.
+        // 3.5.x sessions store a single state string without a timestamp.
         if (is_string($stored) && $stored !== '') {
             return [$stored => $now];
         }
@@ -515,36 +486,10 @@ class KeycloakService
             return [];
         }
 
-        return array_filter($stored, function ($issuedAt, $state) use ($now) {
-            return is_string($state) && $state !== '' && is_int($issuedAt)
-                && $issuedAt <= $now && $now - $issuedAt < $this->getStateTtl();
-        }, ARRAY_FILTER_USE_BOTH);
-    }
-
-    /**
-     * Resolved lazily: a subclass may preset it, and test doubles of this
-     * service skip the constructor.
-     *
-     * @return int
-     */
-    protected function getStateTtl()
-    {
-        return $this->stateTtl ??= (int) Config::get('keycloak-web.state_ttl', 1800);
-    }
-
-    /**
-     * @param  array<string, int> $pending
-     * @return void
-     */
-    protected function storePendingStates(array $pending)
-    {
-        if (empty($pending)) {
-            session()->forget(self::KEYCLOAK_SESSION_STATE);
-        } else {
-            session()->put(self::KEYCLOAK_SESSION_STATE, $pending);
-        }
-
-        session()->save();
+        return array_filter(
+            $stored,
+            fn ($issuedAt) => is_int($issuedAt) && $now - $issuedAt < self::STATE_TTL
+        );
     }
 
     /**
