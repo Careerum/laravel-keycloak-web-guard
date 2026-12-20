@@ -64,6 +64,22 @@ class ConcurrentSignInTest extends TestCase
         $this->finishSignIn($second)->assertRedirect('/admin');
     }
 
+    public function testResavedStateMovesToEndOfEvictionQueue(): void
+    {
+        parse_str((string) parse_url(KeycloakWeb::getLoginUrl(), PHP_URL_QUERY), $query);
+        $resaved = $query['state'];
+        $others = array_map(fn ($i) => 'other-' . $i, range(1, KeycloakService::MAX_PENDING_STATES - 1));
+        $this->withSession([KeycloakService::KEYCLOAK_SESSION_STATE => [$resaved => now()->getTimestamp()]
+            + array_fill_keys($others, now()->getTimestamp())]);
+
+        KeycloakWeb::saveState();
+        $this->startSignIn();
+
+        $pending = session(KeycloakService::KEYCLOAK_SESSION_STATE);
+        $this->assertArrayHasKey($resaved, $pending);
+        $this->assertArrayNotHasKey($others[0], $pending);
+    }
+
     public function testStateExpiresAfterTtl(): void
     {
         $expired = $this->startSignIn();
