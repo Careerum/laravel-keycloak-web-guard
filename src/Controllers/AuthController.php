@@ -17,6 +17,14 @@ class AuthController extends Controller
     public function __construct(RetryService $retryService)
     {
         $this->retryService = $retryService;
+
+        // A cached redirect would replay a single-use OAuth state; cache.headers skips redirects.
+        $this->middleware(function ($request, $next) {
+            $response = $next($request);
+            $response->headers->set('Cache-Control', 'no-store');
+
+            return $response;
+        })->only(['login', 'callback']);
     }
 
     /**
@@ -62,13 +70,9 @@ class AuthController extends Controller
         }
 
         // Check given state to mitigate CSRF attack
-        $state = $request->input('state');
-        if (empty($state) || ! KeycloakWeb::validateState($state)) {
+        if (! KeycloakWeb::consumeState($request->input('state'))) {
             return $this->retryService->retry();
         }
-
-        // A matching state is single-use, even when the callback has no code.
-        KeycloakWeb::forgetState();
 
         // Change code for token
         $code = $request->input('code');

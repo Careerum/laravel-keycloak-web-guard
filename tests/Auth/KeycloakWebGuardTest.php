@@ -6,6 +6,7 @@ namespace Careerum\KeycloakWebGuard\Tests\Auth;
 
 use Careerum\KeycloakWebGuard\Auth\Guard\KeycloakWebGuard;
 use Careerum\KeycloakWebGuard\Facades\KeycloakWeb;
+use Careerum\KeycloakWebGuard\Services\KeycloakService;
 use Careerum\KeycloakWebGuard\Tests\TestCase;
 use GuzzleHttp\Psr7\Response;
 use Closure;
@@ -209,6 +210,15 @@ class KeycloakWebGuardTest extends TestCase
         $this->assertNull(session()->get($this->guardSessionKey()));
         $this->assertNull(KeycloakWeb::retrieveToken());
         $this->assertSame(1, $this->mockHandler->count());
+    }
+
+    public function testLogoutRetiresPendingSignIns(): void
+    {
+        KeycloakWeb::saveState();
+
+        $this->guard()->logout();
+
+        $this->assertNull(session(KeycloakService::KEYCLOAK_SESSION_STATE));
     }
 
     public function testItKeepsATokenlessSession(): void

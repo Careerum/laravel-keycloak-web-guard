@@ -3,7 +3,6 @@
 namespace Careerum\KeycloakWebGuard\Services;
 
 use Careerum\KeycloakWebGuard\Exceptions\InvalidCallbackStateException;
-use Careerum\KeycloakWebGuard\Facades\KeycloakWeb;
 use Illuminate\Http\RedirectResponse;
 
 class RetryService
@@ -24,7 +23,6 @@ class RetryService
         $this->canRetry($query);
         $redirectUrl = $this->buildRedirectUrlForRetry($currentRedirectUrl);
         session()->put(self::RETRY_LOGIN_SESSION_NAME, time());
-        KeycloakWeb::forgetState();
 
         return redirect($redirectUrl);
     }
@@ -60,8 +58,6 @@ class RetryService
         if ((is_numeric($lastRetry) && time() - $lastRetry < self::RETRY_LOGIN_TIMEOUT)
             || (is_numeric($retryInUrl) && $retryInUrl <= time()
                 && time() - $retryInUrl < self::RETRY_LOGIN_TIMEOUT)) {
-            KeycloakWeb::forgetState();
-
             throw new InvalidCallbackStateException();
         }
     }

@@ -29,6 +29,9 @@ class KeycloakService
      */
     const KEYCLOAK_SESSION_STATE = '_keycloak_state';
 
+    const MAX_PENDING_STATES = 20;
+    const STATE_TTL = 1800;
+
     /**
      * Keycloak URL
      *
@@ -160,6 +163,8 @@ class KeycloakService
     public function getLoginUrl()
     {
         $url = $this->getOpenIdValue('authorization_endpoint');
+        // The facade reuses this instance; concurrent sign-ins must not share a state.
+        $this->state = $this->generateRandomState();
         $params = [
             'scope' => 'openid',
             'response_type' => 'code',
@@ -421,8 +426,25 @@ class KeycloakService
      */
     public function validateState($state)
     {
-        $challenge = session()->get(self::KEYCLOAK_SESSION_STATE);
-        return (! empty($state) && ! empty($challenge) && $challenge === $state);
+        return is_string($state) && $state !== '' && isset($this->pendingStates()[$state]);
+    }
+
+    public function consumeState($state)
+    {
+        $pending = $this->pendingStates();
+        if (! is_string($state) || $state === '' || ! isset($pending[$state])) {
+            return false;
+        }
+
+        unset($pending[$state]);
+        if ($pending) {
+            session()->put(self::KEYCLOAK_SESSION_STATE, $pending);
+            session()->save();
+        } else {
+            $this->forgetState();
+        }
+
+        return true;
     }
 
     /**
@@ -432,7 +454,11 @@ class KeycloakService
      */
     public function saveState()
     {
-        session()->put(self::KEYCLOAK_SESSION_STATE, $this->state);
+        $pending = $this->pendingStates();
+        // Re-adding moves a re-saved state to the end, so eviction stays oldest-first.
+        unset($pending[$this->state]);
+        $pending[$this->state] = now()->getTimestamp();
+        session()->put(self::KEYCLOAK_SESSION_STATE, array_slice($pending, -self::MAX_PENDING_STATES, null, true));
         session()->save();
     }
 
@@ -445,6 +471,21 @@ class KeycloakService
     {
         session()->forget(self::KEYCLOAK_SESSION_STATE);
         session()->save();
+    }
+
+    private function pendingStates(): array
+    {
+        $stored = session()->get(self::KEYCLOAK_SESSION_STATE);
+        $now = now()->getTimestamp();
+
+        // 3.5.x sessions store a single state string without a timestamp.
+        if (is_string($stored) && $stored !== '') {
+            return [$stored => $now];
+        }
+
+        return is_array($stored)
+            ? array_filter($stored, fn ($at) => is_int($at) && $now - $at < self::STATE_TTL)
+            : [];
     }
 
     /**
