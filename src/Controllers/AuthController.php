@@ -2,6 +2,7 @@
 
 namespace Careerum\KeycloakWebGuard\Controllers;
 
+use Careerum\KeycloakWebGuard\Middleware\PreventResponseStorage;
 use Careerum\KeycloakWebGuard\Services\RetryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,6 +18,10 @@ class AuthController extends Controller
     public function __construct(RetryService $retryService)
     {
         $this->retryService = $retryService;
+
+        // Both responses depend on the pending OAuth state; a cached copy
+        // would replay a state that is no longer valid.
+        $this->middleware(PreventResponseStorage::class)->only(['login', 'callback']);
     }
 
     /**
@@ -61,14 +66,12 @@ class AuthController extends Controller
             throw new KeycloakCallbackException($error);
         }
 
-        // Check given state to mitigate CSRF attack
-        $state = $request->input('state');
-        if (empty($state) || ! KeycloakWeb::validateState($state)) {
+        // Check given state to mitigate CSRF attack. A matching state is
+        // single-use, even when the callback has no code; sign-ins pending in
+        // other tabs keep their own states.
+        if (! KeycloakWeb::consumeState($request->input('state'))) {
             return $this->retryService->retry();
         }
-
-        // A matching state is single-use, even when the callback has no code.
-        KeycloakWeb::forgetState();
 
         // Change code for token
         $code = $request->input('code');

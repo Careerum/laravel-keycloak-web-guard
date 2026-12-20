@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+### [3.6.0] Unreleased
+
+* Fix: several sign-ins pending in one session (e.g. two tabs) no longer invalidate each other. The session keeps a bounded map of pending states (at most 20, each valid for `state_ttl` seconds, default 1800); the callback accepts any of them and removes only the used one. A failed callback, including an exhausted retry, no longer clears other pending states
+* Fix: each `getLoginUrl()` call generates a new state, even when the service instance is reused
+* `login` and `callback` responses are sent with `Cache-Control: no-store`, so the browser cannot replay a redirect with an outdated state
+* Add `KeycloakWeb::consumeState($state)` and the `state_ttl` config option (`KEYCLOAK_STATE_TTL`)
+* Compatibility: a pending state stored by 3.5.x or older is still accepted after upgrade
+
 ### [3.4.0] Unreleased
 
 * Support Guzzle 8 (`^7.0 || ^8.0`)

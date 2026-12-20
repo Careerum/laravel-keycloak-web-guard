@@ -246,7 +246,11 @@ State is a unique and non-guessable string used to mitigate CSRF attacks.
 
 We associate each authentication request about to be initiated with one random state and check on callback. You should do it if you are extending/implementing your own Auth controller.
 
-Use `KeycloakWeb::saveState()` method to save the already generated state to session and `KeycloakWeb::validateState()` to check the current state against the saved one.
+A session can hold several pending sign-ins at once (for example, the user opens the site in two tabs while signed out): each `/login` adds its own state, and a callback accepts any of them. A state is single-use and expires after `state_ttl` seconds (default 1800, keep it at least as long as the realm's "Login timeout"); at most 20 states are kept, the oldest is dropped first. Pending states survive the callback of another tab, including a failed one. Without the session blocking described in [Session concurrency](#session-concurrency-for-token-refresh), two simultaneous `/login` requests can still overwrite each other's state.
+
+Use `KeycloakWeb::getLoginUrl()` (it generates a fresh state) followed by `KeycloakWeb::saveState()` to add that state to the session, and `KeycloakWeb::consumeState($state)` in the callback to accept and remove it. `KeycloakWeb::validateState($state)` checks a state without using it up.
+
+The package's `login` and `callback` responses are sent with `Cache-Control: no-store`, so a browser never replays a redirect carrying an old state. If you register your own routes, keep using (or extending) `AuthController` to keep this header.
 
 ### I'm having problems with session (stuck on login loop)
 
