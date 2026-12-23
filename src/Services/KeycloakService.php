@@ -36,6 +36,8 @@ class KeycloakService
     private const RETIRED_STATES_SESSION = '_keycloak_retired_states';
 
     const MAX_PENDING_STATES = 20;
+    /** Short on purpose: with the cookie session driver a full history must still fit into 4 KB. */
+    private const MAX_RETIRED_STATES = 5;
     const STATE_TTL = 1800;
 
     /**
@@ -515,8 +517,8 @@ class KeycloakService
      */
     private function retireStates(array $states, InvalidStateReason $reason): void
     {
-        $retired = $this->retiredStates() + array_fill_keys($states, $reason->value);
-        session()->put(self::RETIRED_STATES_SESSION, array_slice($retired, -self::MAX_PENDING_STATES, null, true));
+        $retired = array_diff_key($this->retiredStates(), array_flip($states)) + array_fill_keys($states, $reason->value);
+        session()->put(self::RETIRED_STATES_SESSION, array_slice($retired, -self::MAX_RETIRED_STATES, null, true));
     }
 
     private function retiredStates(): array
@@ -524,8 +526,10 @@ class KeycloakService
         $stored = session()->get(self::KEYCLOAK_SESSION_STATE);
         $expired = is_array($stored) ? array_diff_key($stored, $this->pendingStates()) : [];
 
-        return session()->get(self::RETIRED_STATES_SESSION, [])
-            + array_fill_keys(array_keys($expired), InvalidStateReason::Expired->value);
+        return array_replace(
+            session()->get(self::RETIRED_STATES_SESSION, []),
+            array_fill_keys(array_keys($expired), InvalidStateReason::Expired->value)
+        );
     }
 
     /**

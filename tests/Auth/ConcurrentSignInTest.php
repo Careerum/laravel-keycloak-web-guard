@@ -140,6 +140,16 @@ class ConcurrentSignInTest extends TestCase
 
             return $state;
         }];
+        yield 'renewed state after its callback' => [InvalidStateReason::Used, function () {
+            $service = $this->app->make(KeycloakService::class);
+            $service->saveState();
+            $this->travel(KeycloakService::STATE_TTL)->seconds();
+            $service->saveState();
+            $state = array_key_last(session(KeycloakService::KEYCLOAK_SESSION_STATE));
+            $this->finishSignIn($state);
+
+            return $state;
+        }];
         yield 'evicted state' => [InvalidStateReason::Evicted, function () {
             $state = $this->startSignIn();
             array_map(fn () => $this->startSignIn(), range(1, KeycloakService::MAX_PENDING_STATES));
@@ -158,7 +168,7 @@ class ConcurrentSignInTest extends TestCase
     {
         array_map(fn () => $this->startSignIn(), range(1, 3 * KeycloakService::MAX_PENDING_STATES));
 
-        $this->assertCount(KeycloakService::MAX_PENDING_STATES, session('_keycloak_retired_states'));
+        $this->assertCount(5, session('_keycloak_retired_states'));
     }
 
     public function testLegacySingleStringStateSurvivesUpgradeAndNewSignIn(): void

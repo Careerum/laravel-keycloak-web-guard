@@ -9,7 +9,7 @@ enum InvalidStateReason: string
 {
     /** The callback has no usable state parameter. */
     case Missing = 'missing';
-    /** The state has already completed a callback in this session. */
+    /** An earlier callback in this session has already consumed the state, whether or not that sign-in succeeded. */
     case Used = 'used';
     /** The sign-in took longer than the state lifetime. */
     case Expired = 'expired';

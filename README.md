@@ -253,9 +253,9 @@ When the automatic retry is exhausted, `Careerum\KeycloakWebGuard\Exceptions\Inv
 | Value | Meaning |
 | --- | --- |
 | `missing` | The callback has no usable `state` parameter |
-| `used` | The state has already completed a callback in this session |
+| `used` | An earlier callback in this session has already consumed the state, whether or not that sign-in succeeded |
 | `expired` | The sign-in took longer than 30 minutes |
-| `evicted` | More than 20 newer sign-ins were started in this session |
+| `evicted` | 20 newer sign-ins were started in this session |
 | `not_started` | The session has no pending sign-in, e.g. the browser reopened an old Keycloak URL |
 | `unknown` | The session has pending sign-ins, but has never seen this state |
 
