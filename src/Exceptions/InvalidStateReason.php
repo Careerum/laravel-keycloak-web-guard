@@ -2,6 +2,7 @@
 
 namespace Careerum\KeycloakWebGuard\Exceptions;
 
+// A closed list without request data: safe to export to logs and error trackers.
 enum InvalidStateReason: string
 {
     case Missing = 'missing';

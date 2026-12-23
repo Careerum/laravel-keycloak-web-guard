@@ -124,17 +124,20 @@ class ConcurrentSignInTest extends TestCase
         yield 'malformed state' => [InvalidStateReason::Missing, fn () => ['x']];
         yield 'replayed callback' => [InvalidStateReason::Used, function () {
             $this->finishSignIn($state = $this->startSignIn());
+
             return $state;
         }];
         yield 'expired state' => [InvalidStateReason::Expired, function () {
             $state = $this->startSignIn();
             $this->travel(KeycloakService::STATE_TTL)->seconds();
+
             return $state;
         }];
         yield 'expired state after a new sign-in' => [InvalidStateReason::Expired, function () {
             $state = $this->startSignIn();
             $this->travel(KeycloakService::STATE_TTL)->seconds();
             $this->startSignIn();
+
             return $state;
         }];
         yield 'renewed state after its callback' => [InvalidStateReason::Used, function () {
@@ -142,16 +145,19 @@ class ConcurrentSignInTest extends TestCase
             $this->travel(KeycloakService::STATE_TTL)->seconds();
             KeycloakWeb::saveState();
             $this->finishSignIn($state = array_key_last(session(KeycloakService::KEYCLOAK_SESSION_STATE)));
+
             return $state;
         }];
         yield 'evicted state' => [InvalidStateReason::Evicted, function () {
             $state = $this->startSignIn();
             array_map(fn () => $this->startSignIn(), range(1, KeycloakService::MAX_PENDING_STATES));
+
             return $state;
         }];
         yield 'old Keycloak URL without a sign-in' => [InvalidStateReason::NotStarted, fn () => 'old-state'];
         yield 'foreign state during a sign-in' => [InvalidStateReason::Unknown, function () {
             $this->startSignIn();
+
             return 'foreign-state';
         }];
     }
