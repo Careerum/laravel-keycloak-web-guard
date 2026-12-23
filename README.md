@@ -248,6 +248,17 @@ We associate each authentication request about to be initiated with one random s
 
 Use `KeycloakWeb::saveState()` method to save the already generated state to session and `KeycloakWeb::validateState()` to check the current state against the saved one.
 
+When the automatic retry is exhausted, `Careerum\KeycloakWebGuard\Exceptions\InvalidCallbackStateException` carries the cause of the last rejection in its `reason` property. The `InvalidStateReason` enum is a closed list without request data, so its value is safe to export to logs and error trackers.
+
+| Value | Meaning |
+| --- | --- |
+| `missing` | The callback has no usable `state` parameter |
+| `used` | An earlier callback in this session has already consumed the state, whether or not that sign-in succeeded |
+| `expired` | The sign-in took longer than 30 minutes |
+| `evicted` | 20 newer sign-ins were started in this session |
+| `not_started` | The session has no pending sign-in, e.g. the browser reopened an old Keycloak URL |
+| `unknown` | The session has pending sign-ins, but has never seen this state |
+
 ### I'm having problems with session (stuck on login loop)
 
 For some reason Laravel can present a problem with EncryptCookies middleware changing the session ID.

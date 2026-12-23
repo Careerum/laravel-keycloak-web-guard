@@ -71,7 +71,7 @@ class AuthController extends Controller
 
         // Check given state to mitigate CSRF attack
         if (! KeycloakWeb::consumeState($request->input('state'))) {
-            return $this->retryService->retry();
+            return $this->retryService->retry(KeycloakWeb::invalidStateReason($request->input('state')));
         }
 
         // Change code for token
