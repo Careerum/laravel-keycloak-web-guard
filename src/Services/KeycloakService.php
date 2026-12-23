@@ -10,6 +10,7 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidOpenIdConfigurationException;
+use Careerum\KeycloakWebGuard\Exceptions\InvalidStateReason;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
@@ -28,6 +29,11 @@ class KeycloakService
      * The Session key for state
      */
     const KEYCLOAK_SESSION_STATE = '_keycloak_state';
+
+    /**
+     * The Session key for the reasons why recent states stopped being valid
+     */
+    private const RETIRED_STATES_SESSION = '_keycloak_retired_states';
 
     const MAX_PENDING_STATES = 20;
     const STATE_TTL = 1800;
@@ -436,6 +442,7 @@ class KeycloakService
             return false;
         }
 
+        $this->retireStates([$state], InvalidStateReason::Used);
         unset($pending[$state]);
         if ($pending) {
             session()->put(self::KEYCLOAK_SESSION_STATE, $pending);
@@ -445,6 +452,19 @@ class KeycloakService
         }
 
         return true;
+    }
+
+    /**
+     * Explain why consumeState() rejected the state
+     */
+    public function invalidStateReason($state): InvalidStateReason
+    {
+        if (! is_string($state) || $state === '') {
+            return InvalidStateReason::Missing;
+        }
+
+        return InvalidStateReason::tryFrom($this->retiredStates()[$state] ?? '')
+            ?? ($this->pendingStates() ? InvalidStateReason::Unknown : InvalidStateReason::NotStarted);
     }
 
     /**
@@ -458,7 +478,9 @@ class KeycloakService
         // Re-adding moves a re-saved state to the end, so eviction stays oldest-first.
         unset($pending[$this->state]);
         $pending[$this->state] = now()->getTimestamp();
-        session()->put(self::KEYCLOAK_SESSION_STATE, array_slice($pending, -self::MAX_PENDING_STATES, null, true));
+        $kept = array_slice($pending, -self::MAX_PENDING_STATES, null, true);
+        $this->retireStates(array_keys(array_diff_key($pending, $kept)), InvalidStateReason::Evicted);
+        session()->put(self::KEYCLOAK_SESSION_STATE, $kept);
         session()->save();
     }
 
@@ -486,6 +508,24 @@ class KeycloakService
         return is_array($stored)
             ? array_filter($stored, fn ($at) => is_int($at) && $now - $at < self::STATE_TTL)
             : [];
+    }
+
+    /**
+     * Call before overwriting the pending states: it also remembers the expired ones.
+     */
+    private function retireStates(array $states, InvalidStateReason $reason): void
+    {
+        $retired = $this->retiredStates() + array_fill_keys($states, $reason->value);
+        session()->put(self::RETIRED_STATES_SESSION, array_slice($retired, -self::MAX_PENDING_STATES, null, true));
+    }
+
+    private function retiredStates(): array
+    {
+        $stored = session()->get(self::KEYCLOAK_SESSION_STATE);
+        $expired = is_array($stored) ? array_diff_key($stored, $this->pendingStates()) : [];
+
+        return session()->get(self::RETIRED_STATES_SESSION, [])
+            + array_fill_keys(array_keys($expired), InvalidStateReason::Expired->value);
     }
 
     /**

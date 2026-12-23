@@ -3,6 +3,7 @@
 namespace Careerum\KeycloakWebGuard\Services;
 
 use Careerum\KeycloakWebGuard\Exceptions\InvalidCallbackStateException;
+use Careerum\KeycloakWebGuard\Exceptions\InvalidStateReason;
 use Illuminate\Http\RedirectResponse;
 
 class RetryService
@@ -16,11 +17,11 @@ class RetryService
      *
      * @throws InvalidCallbackStateException
      */
-    public function retry(): RedirectResponse
+    public function retry(InvalidStateReason $reason = InvalidStateReason::Unknown): RedirectResponse
     {
         $currentRedirectUrl = $this->getRedirectUrl();
         $query = $this->getQuery($currentRedirectUrl);
-        $this->canRetry($query);
+        $this->canRetry($query, $reason);
         $redirectUrl = $this->buildRedirectUrlForRetry($currentRedirectUrl);
         session()->put(self::RETRY_LOGIN_SESSION_NAME, time());
 
@@ -50,7 +51,7 @@ class RetryService
         return $query;
     }
 
-    private function canRetry(array $query): void
+    private function canRetry(array $query, InvalidStateReason $reason): void
     {
         $lastRetry = session()->get(self::RETRY_LOGIN_SESSION_NAME);
         $retryInUrl = $query[self::RETRY_LOGIN_QUERY_NAME] ?? null;
@@ -58,7 +59,7 @@ class RetryService
         if ((is_numeric($lastRetry) && time() - $lastRetry < self::RETRY_LOGIN_TIMEOUT)
             || (is_numeric($retryInUrl) && $retryInUrl <= time()
                 && time() - $retryInUrl < self::RETRY_LOGIN_TIMEOUT)) {
-            throw new InvalidCallbackStateException();
+            throw new InvalidCallbackStateException($reason);
         }
     }
 

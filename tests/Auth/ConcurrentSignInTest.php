@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Careerum\KeycloakWebGuard\Tests\Auth;
 
 use Careerum\KeycloakWebGuard\Exceptions\InvalidCallbackStateException;
+use Careerum\KeycloakWebGuard\Exceptions\InvalidStateReason;
 use Careerum\KeycloakWebGuard\Facades\KeycloakWeb;
 use Careerum\KeycloakWebGuard\Services\KeycloakService;
 use Careerum\KeycloakWebGuard\Tests\TestCase;
+use Closure;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class ConcurrentSignInTest extends TestCase
 {
@@ -99,6 +102,63 @@ class ConcurrentSignInTest extends TestCase
         $this->assertCount(KeycloakService::MAX_PENDING_STATES, $pending);
         $this->assertArrayNotHasKey($states[0], $pending);
         $this->finishSignIn($states[1])->assertRedirect('/admin');
+    }
+
+    #[DataProvider('invalidStateReasons')]
+    public function testExhaustedRetryExplainsWhyStateWasRejected(InvalidStateReason $expected, Closure $makeState): void
+    {
+        $state = $makeState->call($this);
+        $url = '/callback?' . http_build_query(['state' => $state, 'code' => 'private-code']);
+        $this->get($url)->assertRedirectContains('?retry_login=');
+
+        $exception = $this->get($url)->assertServerError()->exception;
+
+        $this->assertInstanceOf(InvalidCallbackStateException::class, $exception);
+        $this->assertSame($expected, $exception->reason);
+        $this->assertSame('[Keycloak Error] Invalid state', $exception->getMessage());
+    }
+
+    public static function invalidStateReasons(): iterable
+    {
+        yield 'no state' => [InvalidStateReason::Missing, fn () => null];
+        yield 'malformed state' => [InvalidStateReason::Missing, fn () => ['x']];
+        yield 'replayed callback' => [InvalidStateReason::Used, function () {
+            $this->finishSignIn($state = $this->startSignIn());
+
+            return $state;
+        }];
+        yield 'expired state' => [InvalidStateReason::Expired, function () {
+            $state = $this->startSignIn();
+            $this->travel(KeycloakService::STATE_TTL)->seconds();
+
+            return $state;
+        }];
+        yield 'expired state after a new sign-in' => [InvalidStateReason::Expired, function () {
+            $state = $this->startSignIn();
+            $this->travel(KeycloakService::STATE_TTL)->seconds();
+            $this->startSignIn();
+
+            return $state;
+        }];
+        yield 'evicted state' => [InvalidStateReason::Evicted, function () {
+            $state = $this->startSignIn();
+            array_map(fn () => $this->startSignIn(), range(1, KeycloakService::MAX_PENDING_STATES));
+
+            return $state;
+        }];
+        yield 'old Keycloak URL without a sign-in' => [InvalidStateReason::NotStarted, fn () => 'old-state'];
+        yield 'foreign state during a sign-in' => [InvalidStateReason::Unknown, function () {
+            $this->startSignIn();
+
+            return 'foreign-state';
+        }];
+    }
+
+    public function testRetiredStatesAreBounded(): void
+    {
+        array_map(fn () => $this->startSignIn(), range(1, 3 * KeycloakService::MAX_PENDING_STATES));
+
+        $this->assertCount(KeycloakService::MAX_PENDING_STATES, session('_keycloak_retired_states'));
     }
 
     public function testLegacySingleStringStateSurvivesUpgradeAndNewSignIn(): void
