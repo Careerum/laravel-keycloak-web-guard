@@ -9,8 +9,9 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Careerum\KeycloakWebGuard\Auth\KeycloakAccessToken;
-use Careerum\KeycloakWebGuard\Exceptions\KeycloakCallbackException;
+use Careerum\KeycloakWebGuard\Exceptions\InvalidUserProfileException;
 use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException;
+use Careerum\KeycloakWebGuard\Exceptions\UserinfoEndpointUnavailableException;
 use Careerum\KeycloakWebGuard\Models\KeycloakUser;
 use Careerum\KeycloakWebGuard\Facades\KeycloakWeb;
 use Illuminate\Contracts\Auth\UserProvider;
@@ -82,7 +83,11 @@ class KeycloakWebGuard implements StatefulGuard
         }
 
         if (empty($this->user)) {
-            $this->authenticateViaKeycloak();
+            try {
+                $this->authenticateViaKeycloak();
+            } catch (InvalidUserProfileException $e) {
+                // Outside the sign-in callback an unusable stored token only means a guest.
+            }
         }
 
         return $this->user;
@@ -147,7 +152,8 @@ class KeycloakWebGuard implements StatefulGuard
     /**
      * Try to authenticate the user
      *
-     * @throws KeycloakCallbackException
+     * @throws InvalidUserProfileException
+     * @throws UserinfoEndpointUnavailableException
      * @return boolean
      */
     public function authenticateViaKeycloak()
@@ -158,15 +164,19 @@ class KeycloakWebGuard implements StatefulGuard
             return false;
         }
 
-        $userCredentials = KeycloakWeb::getUserProfile($tokenCredentials);
+        try {
+            $userCredentials = KeycloakWeb::getUserProfile($tokenCredentials);
+        } catch (UserinfoEndpointUnavailableException $e) {
+            // The user is not signed in yet: keeping the token would fail every public page.
+            KeycloakWeb::forgetToken();
+
+            throw $e;
+        }
+
         if (empty($userCredentials)) {
             KeycloakWeb::forgetToken();
 
-            if (Config::get('app.debug', false)) {
-                throw new KeycloakCallbackException('User cannot be authenticated.');
-            }
-
-            return false;
+            throw new InvalidUserProfileException();
         }
 
         return $this->attempt($userCredentials);

@@ -13,6 +13,7 @@ use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException
 use Careerum\KeycloakWebGuard\Exceptions\InvalidOpenIdConfigurationException;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidStateReason;
 use Careerum\KeycloakWebGuard\Exceptions\TokenEndpointUnavailableException;
+use Careerum\KeycloakWebGuard\Exceptions\UserinfoEndpointUnavailableException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
@@ -393,7 +394,7 @@ class KeycloakService
                 'Accept' => 'application/json',
             ];
 
-            $response = $this->httpClient->request('GET', $url, ['headers' => $headers]);
+            $response = $this->requestOrReportOutage('GET', $url, ['headers' => $headers], UserinfoEndpointUnavailableException::class);
 
             if ($response->getStatusCode() !== 200) {
                 throw new Exception('Was not able to get userinfo (not 200)');
@@ -404,10 +405,8 @@ class KeycloakService
 
             // Validate retrieved user is owner of token
             $token->validateSub($user['sub'] ?? '');
-        } catch (OpenIdConfigurationUnavailableException $e) {
+        } catch (IdentityProviderUnavailableException $e) {
             throw $e;
-        } catch (GuzzleException $e) {
-            $this->logException($e);
         } catch (Exception $e) {
             Log::error('[Keycloak Service] ' . $e->getMessage());
         }
