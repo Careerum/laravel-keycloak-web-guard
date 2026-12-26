@@ -8,15 +8,18 @@ use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
+use Careerum\KeycloakWebGuard\Exceptions\IdentityProviderUnavailableException;
 use Careerum\KeycloakWebGuard\Exceptions\OpenIdConfigurationUnavailableException;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidOpenIdConfigurationException;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidStateReason;
+use Careerum\KeycloakWebGuard\Exceptions\TokenEndpointUnavailableException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
 use Careerum\KeycloakWebGuard\Auth\KeycloakAccessToken;
+use Psr\Http\Message\ResponseInterface;
 
 class KeycloakService
 {
@@ -221,7 +224,9 @@ class KeycloakService
      * Get access token from Code
      *
      * @param  string $code
-     * @return array
+     * @return array Empty when Keycloak rejects the code
+     *
+     * @throws TokenEndpointUnavailableException
      */
     public function getAccessToken($code)
     {
@@ -237,20 +242,39 @@ class KeycloakService
             $params['client_secret'] = $this->clientSecret;
         }
 
-        $token = [];
+        $response = $this->requestOrReportOutage('POST', $url, ['form_params' => $params], TokenEndpointUnavailableException::class);
+
+        return $response->getStatusCode() === 200
+            ? (array) json_decode($response->getBody()->getContents(), true)
+            : [];
+    }
+
+    /**
+     * Send a request to Keycloak and tell an outage from an answer.
+     *
+     * A connection failure or HTTP 5xx throws $outage; any other response,
+     * including HTTP 4xx, is returned whatever the http_errors option says.
+     *
+     * @param class-string<IdentityProviderUnavailableException> $outage
+     */
+    private function requestOrReportOutage(string $method, string $url, array $options, string $outage): ResponseInterface
+    {
+        $error = null;
 
         try {
-            $response = $this->httpClient->request('POST', $url, ['form_params' => $params]);
-
-            if ($response->getStatusCode() === 200) {
-                $token = $response->getBody()->getContents();
-                $token = json_decode($token, true);
-            }
+            $response = $this->httpClient->request($method, $url, $options);
         } catch (GuzzleException $e) {
             $this->logException($e);
+            $error = $e;
+            $response = method_exists($e, 'getResponse') ? $e->getResponse() : null;
         }
 
-        return $token;
+        $status = $response?->getStatusCode();
+        if ($status === null || $status >= 500) {
+            throw new $outage($error, $status);
+        }
+
+        return $response;
     }
 
     /**
