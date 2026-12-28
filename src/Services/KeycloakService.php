@@ -613,7 +613,7 @@ class KeycloakService
      *
      * @return string
      */
-    protected function getState()
+    public function getState()
     {
         return $this->state;
     }

@@ -7,7 +7,8 @@ namespace Careerum\KeycloakWebGuard\Tests\Auth;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidCallbackStateException;
 use Careerum\KeycloakWebGuard\Exceptions\KeycloakCallbackException;
 use Careerum\KeycloakWebGuard\Tests\TestCase;
-use Illuminate\Support\Facades\Route;
+use Careerum\KeycloakWebGuard\Exceptions\InvalidStateReason;
+use Careerum\KeycloakWebGuard\Facades\KeycloakWeb;
 
 class InvalidCallbackStateTest extends TestCase
 {
@@ -18,58 +19,48 @@ class InvalidCallbackStateTest extends TestCase
         $app['config']->set('app.key', 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
     }
 
-    protected function setUp(): void
+    public function testEachTabCanRetryOnceWithoutChangingTheIntendedDestination(): void
     {
-        parent::setUp();
+        $this->queueOpenIdConfiguration();
+        $this->withSession(['url.intended' => '/saved-page']);
+        $first = $this->retryState('stale-first');
+        $second = $this->retryState('stale-second');
 
-        config(['keycloak-web.redirect_url' => '/']);
-        Route::middleware('web')->get('/', fn () => response('destination'));
+        $this->assertNotSame($first, $second);
+        $this->assertTrue(KeycloakWeb::validateState($first));
+        $this->assertTrue(KeycloakWeb::validateState($second));
+        $this->assertSame('/saved-page', session('url.intended'));
+
+        foreach (['stale-first', 'stale-second'] as $stale) {
+            $exception = $this->get('/callback?state='.$stale)->assertServerError()->exception;
+            $this->assertInstanceOf(InvalidCallbackStateException::class, $exception);
+        }
+
+        // If the retried login loses its pending state, it still cannot start a second retry.
+        KeycloakWeb::forgetState();
+        $exception = $this->get('/callback?state='.$first)->assertServerError()->exception;
+        $this->assertInstanceOf(InvalidCallbackStateException::class, $exception);
+        $this->assertSame(InvalidStateReason::NotStarted, $exception->reason);
     }
 
-    public function testFirstInvalidCallbackRedirectsOnlyOnceWithoutAnIntendedUrl(): void
+    public function testRetryCallbackWithoutCodeCannotStartAnotherLogin(): void
     {
-        $this->get('/callback')->assertRedirectContains('?retry_login=');
+        $this->queueOpenIdConfiguration();
+        $state = $this->retryState('stale');
 
-        $this->withoutExceptionHandling();
-        $this->expectException(InvalidCallbackStateException::class);
-        $this->get('/callback');
+        $exception = $this->get('/callback?state='.$state)->assertServerError()->exception;
+        $this->assertInstanceOf(KeycloakCallbackException::class, $exception);
     }
 
-    public function testChangedIntendedUrlCannotResetRetryBudget(): void
+    private function retryState(string $stale): string
     {
-        $this->withSession(['url.intended' => '/first']);
-        $this->get('/callback')->assertRedirectContains('/first?retry_login=');
+        $response = $this->get('/callback?state='.$stale)
+            ->assertRedirectContains('/protocol/openid-connect/auth?')
+            ->assertHeader('Cache-Control', 'no-store, private');
 
-        $this->withSession(['url.intended' => '/second']);
-        $this->withoutExceptionHandling();
-        $this->expectException(InvalidCallbackStateException::class);
-        $this->get('/callback');
-    }
+        parse_str((string) parse_url($response->headers->get('Location'), PHP_URL_QUERY), $query);
 
-    public function testMatchingStateWithoutCodeDoesNotClearRetryMarker(): void
-    {
-        $this->get('/callback')->assertRedirectContains('?retry_login=');
-
-        $this->withSession(['_keycloak_state' => 'expected']);
-        $this->get('/callback?state=expected')->assertRedirect(route('keycloak.login'));
-
-        $this->withoutExceptionHandling();
-        $this->expectException(InvalidCallbackStateException::class);
-        $this->get('/callback');
-    }
-
-    public function testFutureRetryTimestampCannotBlockFirstRetry(): void
-    {
-        $this->withSession(['url.intended' => '/?retry_login=9999999999']);
-
-        $this->get('/callback')->assertRedirectContains('?retry_login=');
-    }
-
-    public function testExpiredRetryWindowAllowsAnotherAttempt(): void
-    {
-        $this->withSession(['_keycloak_retry_login' => time() - 31]);
-
-        $this->get('/callback')->assertRedirectContains('?retry_login=');
+        return $query['state'];
     }
 
     public function testIdentityProviderErrorKeepsTheGeneralException(): void
