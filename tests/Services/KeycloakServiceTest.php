@@ -77,6 +77,22 @@ class KeycloakServiceTest extends TestCase
         $this->assertSame('refresh-token', $token['refresh_token']);
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([[], 3.0, 10.0])]
+    #[\PHPUnit\Framework\Attributes\TestWith([['connect_timeout' => 0, 'timeout' => 0], 3.0, 10.0])]
+    #[\PHPUnit\Framework\Attributes\TestWith([['connect_timeout' => 0.5, 'timeout' => 2], 0.5, 2.0])]
+    public function testTokenExchangeHasFiniteTimeouts(array $options, float $connect, float $total): void
+    {
+        config(['keycloak-web.guzzle_options' => $options]);
+        $this->queueOpenIdConfiguration();
+        $this->mockHandler->append(new Response(200, [], '{}'));
+
+        $this->service()->getAccessToken('auth-code');
+
+        $sent = $this->mockHandler->getLastOptions();
+        $this->assertSame($connect, $sent['connect_timeout'] ?? null);
+        $this->assertSame($total, $sent['timeout'] ?? null);
+    }
+
     public function testItOmitsTheClientSecretWhenNotConfigured(): void
     {
         config(['keycloak-web.client_secret' => null]);
