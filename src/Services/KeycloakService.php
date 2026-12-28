@@ -259,6 +259,12 @@ class KeycloakService
      */
     private function requestOrReportOutage(string $method, string $url, array $options, string $outage): ResponseInterface
     {
+        // A zero Guzzle timeout disables the limit and can stall the entire login.
+        foreach (['connect_timeout' => 3.0, 'timeout' => 10.0] as $name => $default) {
+            $value = (float) Config::get("keycloak-web.guzzle_options.$name");
+            $options[$name] = is_finite($value) && $value > 0 ? $value : $default;
+        }
+
         $error = null;
 
         try {
