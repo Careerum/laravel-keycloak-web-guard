@@ -60,7 +60,7 @@ class ConcurrentSignInTest extends TestCase
         $second = $this->startSignIn();
         $this->finishSignIn($first)->assertRedirect('/admin');
 
-        $this->finishSignIn($first)->assertRedirectContains('?retry_login=');
+        $this->finishSignIn($first)->assertRedirectContains('/protocol/openid-connect/auth?');
         $exhausted = $this->get('/callback?state[]=x&code=code')->assertServerError();
         $this->assertInstanceOf(InvalidCallbackStateException::class, $exhausted->exception);
 
@@ -90,7 +90,7 @@ class ConcurrentSignInTest extends TestCase
         $alive = $this->startSignIn();
         $this->travel(intdiv(KeycloakService::STATE_TTL, 2))->seconds();
 
-        $this->finishSignIn($expired)->assertRedirectContains('?retry_login=');
+        $this->finishSignIn($expired)->assertRedirectContains('/protocol/openid-connect/auth?');
         $this->finishSignIn($alive)->assertRedirect('/admin');
     }
 
@@ -109,7 +109,12 @@ class ConcurrentSignInTest extends TestCase
     {
         $state = $makeState->call($this);
         $url = '/callback?' . http_build_query(['state' => $state, 'code' => 'private-code']);
-        $this->get($url)->assertRedirectContains('?retry_login=');
+        if ($expected !== InvalidStateReason::Missing) {
+            $this->get($url)->assertRedirectContains('/protocol/openid-connect/auth?');
+        }
+        if ($expected === InvalidStateReason::NotStarted) {
+            KeycloakWeb::forgetState();
+        }
 
         $exception = $this->get($url)->assertServerError()->exception;
 
@@ -188,7 +193,7 @@ class ConcurrentSignInTest extends TestCase
         foreach ([
             $this->get('/login')->assertRedirect(),
             $this->finishSignIn($state)->assertRedirect('/admin'),
-            $this->finishSignIn('unknown-state')->assertRedirectContains('?retry_login='),
+            $this->finishSignIn('unknown-state')->assertRedirectContains('/protocol/openid-connect/auth?'),
             $this->get('/callback?error=access_denied')->assertServerError(),
         ] as $response) {
             $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));

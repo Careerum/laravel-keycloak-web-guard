@@ -70,9 +70,12 @@ class AuthController extends Controller
         }
 
         // Check given state to mitigate CSRF attack
-        if (! KeycloakWeb::consumeState($request->input('state'))) {
-            return $this->retryService->retry(KeycloakWeb::invalidStateReason($request->input('state')));
+        $state = $request->input('state');
+        if (! KeycloakWeb::consumeState($state)) {
+            return $this->retryService->retry(KeycloakWeb::invalidStateReason($state), $state);
         }
+
+        $hasRetried = $this->retryService->hasRetried($state);
 
         // Change code for token
         $code = $request->input('code');
@@ -80,11 +83,14 @@ class AuthController extends Controller
             $token = KeycloakWeb::getAccessToken($code);
 
             if (Auth::validate($token)) {
-                $this->retryService->clearRetry();
                 $url = config('keycloak-web.redirect_url', '/admin');
 
                 return redirect()->intended($url);
             }
+        }
+
+        if ($hasRetried) {
+            throw new KeycloakCallbackException('Sign-in retry did not complete');
         }
 
         return redirect(route('keycloak.login'));
