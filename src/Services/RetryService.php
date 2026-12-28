@@ -25,11 +25,12 @@ class RetryService
         }
 
         $url = KeycloakWeb::getLoginUrl();
-        $deadline = now()->getTimestamp() + KeycloakService::STATE_TTL;
+        $issuedAt = now()->getTimestamp();
+        $deadline = $issuedAt + KeycloakService::STATE_TTL;
         $retried[$key] = $deadline;
         $retried[hash('sha256', KeycloakWeb::getState())] = $deadline;
         session()->put(self::RETRIED_STATES_SESSION, $retried);
-        KeycloakWeb::saveState();
+        KeycloakWeb::saveState($issuedAt);
 
         return redirect($url);
     }

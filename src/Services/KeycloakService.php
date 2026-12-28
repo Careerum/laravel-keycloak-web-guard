@@ -496,12 +496,12 @@ class KeycloakService
      *
      * @return void
      */
-    public function saveState()
+    public function saveState(?int $issuedAt = null)
     {
         $pending = $this->pendingStates();
         // Re-adding moves a re-saved state to the end, so eviction stays oldest-first.
         unset($pending[$this->state]);
-        $pending[$this->state] = now()->getTimestamp();
+        $pending[$this->state] = $issuedAt ?? now()->getTimestamp();
         $kept = array_slice($pending, -self::MAX_PENDING_STATES, null, true);
         $this->retireStates(array_keys(array_diff_key($pending, $kept)), InvalidStateReason::Evicted);
         session()->put(self::KEYCLOAK_SESSION_STATE, $kept);

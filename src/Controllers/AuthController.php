@@ -75,6 +75,8 @@ class AuthController extends Controller
             return $this->retryService->retry(KeycloakWeb::invalidStateReason($state), $state);
         }
 
+        $hasRetried = $this->retryService->hasRetried($state);
+
         // Change code for token
         $code = $request->input('code');
         if (! empty($code)) {
@@ -87,7 +89,7 @@ class AuthController extends Controller
             }
         }
 
-        if ($this->retryService->hasRetried($state)) {
+        if ($hasRetried) {
             throw new KeycloakCallbackException('Sign-in retry did not complete');
         }
 

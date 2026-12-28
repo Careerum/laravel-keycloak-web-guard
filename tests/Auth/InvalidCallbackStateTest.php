@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Careerum\KeycloakWebGuard\Tests\Auth;
 
 use Careerum\KeycloakWebGuard\Exceptions\InvalidCallbackStateException;
-use Careerum\KeycloakWebGuard\Exceptions\KeycloakCallbackException;
-use Careerum\KeycloakWebGuard\Tests\TestCase;
 use Careerum\KeycloakWebGuard\Exceptions\InvalidStateReason;
+use Careerum\KeycloakWebGuard\Exceptions\KeycloakCallbackException;
 use Careerum\KeycloakWebGuard\Facades\KeycloakWeb;
+use Careerum\KeycloakWebGuard\Services\KeycloakService;
+use Careerum\KeycloakWebGuard\Tests\TestCase;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Facades\Auth;
 
 class InvalidCallbackStateTest extends TestCase
 {
@@ -49,6 +52,26 @@ class InvalidCallbackStateTest extends TestCase
         $state = $this->retryState('stale');
 
         $exception = $this->get('/callback?state='.$state)->assertServerError()->exception;
+        $this->assertInstanceOf(KeycloakCallbackException::class, $exception);
+    }
+
+    public function testRetryStopsWhenItsMarkerExpiresDuringTokenExchange(): void
+    {
+        $this->queueOpenIdConfiguration();
+        $state = $this->retryState('stale');
+        $issuedAt = session(KeycloakService::KEYCLOAK_SESSION_STATE)[$state];
+        $expiresAt = session('_keycloak_retried_states')[hash('sha256', $state)];
+        $this->assertSame($issuedAt + KeycloakService::STATE_TTL, $expiresAt);
+
+        $this->travel(KeycloakService::STATE_TTL - 1)->seconds();
+        $this->mockHandler->append(function () {
+            $this->travel(2)->seconds();
+
+            return new Response(400);
+        });
+        Auth::partialMock()->shouldReceive('validate')->with([])->once()->andReturnFalse();
+
+        $exception = $this->get('/callback?state='.$state.'&code=test')->assertServerError()->exception;
         $this->assertInstanceOf(KeycloakCallbackException::class, $exception);
     }
 
